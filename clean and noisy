@@ -1,0 +1,106 @@
+%% FPGA image-filtering assignment: noisy input and FIR-filtered output
+% Uses the supplied 128x128 practice image pair.
+% For the assessed group dataset, set the filenames below to your group's
+% numbered clean/noisy pair. Do not report practice-image metrics as G22 results.
+
+clear; clc; close all;
+
+cleanFile = "practice_filter_clean.png";
+noisyFile = "practice_filter_noisy.png";
+
+% Read images as uint8 grayscale. Keep pixel values in the 0..255 range.
+clean = imread(cleanFile);
+noisy = imread(noisyFile);
+
+if ndims(clean) == 3
+    clean = rgb2gray(clean);
+end
+if ndims(noisy) == 3
+    noisy = rgb2gray(noisy);
+end
+
+clean = uint8(clean);
+noisy = uint8(noisy);
+
+assert(isequal(size(clean), [128 128]), "Clean image must be 128x128.");
+assert(isequal(size(noisy), [128 128]), "Noisy image must be 128x128.");
+
+%% OPTIONAL: create a reproducible noisy image from the clean image
+% Run this section only if you need to create a demonstration noisy image.
+% If your group has an official noisy image, use that file instead.
+MAKE_SYNTHETIC_NOISY = false;
+
+if MAKE_SYNTHETIC_NOISY
+    rng(22, "twister");
+    sigma = 18.1;                       % standard deviation in 8-bit levels
+    noise = sigma .* randn(size(clean));
+    noisyGenerated = uint8(min(255, max(0, ...
+        round(double(clean) + noise))));
+    imwrite(noisyGenerated, "synthetic_noisy_from_clean.png");
+    noisy = noisyGenerated;
+end
+
+%% Selected group-report FIR kernel
+% Rotation-invariant integer kernel; coefficient sum equals divisor.
+K = [0 33 0;
+     33 124 33;
+     0 33 0];
+D = 256;
+
+assert(sum(K, "all") == D, "Kernel coefficients must sum to divisor.");
+
+%% 3x3 valid convolution: output is 126x126
+% conv2(...,'valid') excludes the one-pixel border.
+accumulator = conv2(double(noisy), double(K), "valid");
+
+% Unsigned 8-bit output, round-half-up, then saturate to [0,255].
+filteredDouble = floor((accumulator + D/2) ./ D);
+filtered = uint8(min(255, max(0, filteredDouble)));
+
+%% Crop the clean/noisy reference to the same valid 126x126 region
+cleanCrop = clean(2:127, 2:127);
+noisyCrop = noisy(2:127, 2:127);
+
+%% Image-quality measurements (practice/group pair selected above)
+inputPSNR = localPSNR(cleanCrop, noisyCrop);
+outputPSNR = localPSNR(cleanCrop, filtered);
+
+fprintf("Input PSNR:  %.4f dB\n", inputPSNR);
+fprintf("Output PSNR: %.4f dB\n", outputPSNR);
+fprintf("Output size: %d x %d\n", size(filtered,1), size(filtered,2));
+
+%% Save images
+imwrite(clean, "clean_reference.png");
+imwrite(noisy, "noisy_input.png");
+imwrite(cleanCrop, "clean_reference_valid_126x126.png");
+imwrite(noisyCrop, "noisy_input_valid_126x126.png");
+imwrite(filtered, "filtered_output_group_kernel.png");
+
+%% Display a clear comparison figure
+figure("Color","w","Name","FPGA FIR Image Filtering");
+tiledlayout(1,3,"TileSpacing","compact","Padding","compact");
+
+nexttile;
+imshow(cleanCrop);
+title("Clean reference");
+
+nexttile;
+imshow(noisyCrop);
+title(sprintf("Noisy input (%.2f dB)", inputPSNR));
+
+nexttile;
+imshow(filtered);
+title(sprintf("FIR output (%.2f dB)", outputPSNR));
+
+sgtitle("3x3 Integer FIR Image Filter");
+
+%% Local PSNR function
+function value = localPSNR(reference, testImage)
+    err = double(reference) - double(testImage);
+    mse = mean(err(:).^2);
+    if mse == 0
+        value = Inf;
+    else
+        value = 10 * log10((255^2) / mse);
+    end
+end
